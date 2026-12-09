@@ -1,75 +1,686 @@
-String[] lines;
+import java.util.Collections;
+import java.util.Comparator;
 
-String[] dates = new String[100];
-String[][] foods = new String[100][100];
-int[][] calories = new int[100][100];
-int[] foodCount = new int[100];
-int[] totals = new int[100];
+ArrayList<Day> days = new ArrayList<Day>();
+ArrayList<Week> weeks = new ArrayList<Week>();
 
-int dateCount = 0;
+GridLayout grid = new GridLayout();
 
-void setup() {
-  size(600, 500);
+int view = 0;
+int week_picked = -1;
+int day_picked = -1;
 
-  lines = loadStrings("food.txt");
+final float TARGET = 0.75f;
+final float SMALL_FOOD = 0.03f;
 
-  int currentDate = -1;
+color black = #191919;
+color grey = #A5A5A5;
+color other_color = #777777;
 
-  for (int i = 0; i < lines.length; i++) {
+color[] food_colors =
+{
+  #C77D63, #B95140, #E3B571, #C88B97,
+  #A96B51, #D99D70, #AD565E, #E1C094
+};
 
-    String line = trim(lines[i]);
+color[] week_colors =
+{
+  #D8A18B, #D0A34C, #7295AB, #C88B97, #C69B79,
+  #A5AE91, #BB7252, #D5B982, #9CA7BA, #BC8D82
+};
 
-    if (line.equals("")) {
+void setup()
+{
+  size(1280, 720);
+  smooth(8);
+  textFont(createFont("Arial", 20, true));
+  rectMode(CORNER);
+  ellipseMode(CENTER);
+
+  load_food();
+  make_weeks();
+  grid.find_grid(weeks.size(), 96, 64, width - 192, height - 128, 32);
+
+  int food_count = 0;
+
+  for (Day day : days)
+  {
+    food_count += day.food_list.size();
+  }
+
+  println("Weeks: " + weeks.size());
+  println("Days: " + days.size());
+  println("Food items: " + food_count);
+}
+
+void draw()
+{
+  background(255);
+
+  if (weeks.isEmpty())
+  {
+    show_text("No data found. Check data/food.txt.", width / 2, height / 2, 18, black, CENTER);
+    return;
+  }
+
+  if (view == 0)
+  {
+    show_albums();
+  }
+  else if (view == 1)
+  {
+    show_week();
+  }
+  else if (view == 2)
+  {
+    show_day();
+  }
+}
+
+void load_food()
+{
+  String[] lines = loadStrings("food.txt");
+
+  if (lines == null)
+  {
+    return;
+  }
+
+  Day current_day = null;
+
+  for (String line : lines)
+  {
+    line = trim(line);
+
+    if (line.isEmpty())
+    {
       continue;
     }
 
-    if (!line.contains(",")) {
-      dates[dateCount] = line;
-      currentDate = dateCount;
-      dateCount++;
-    } else {
+    if (line.contains(","))
+    {
       String[] parts = split(line, ',');
 
-      foods[currentDate][foodCount[currentDate]] = parts[0];
-      calories[currentDate][foodCount[currentDate]] = int(parts[1]);
+      if (parts.length != 2 || current_day == null)
+      {
+        continue;
+      }
 
-      foodCount[currentDate]++;
+      String name = trim(parts[0]);
+      float calories = float(trim(parts[1]));
+
+      if (Float.isNaN(calories) || Float.isInfinite(calories))
+      {
+        continue;
+      }
+
+      if (calories > 1)
+      {
+        current_day.food_list.add(new FoodItem(name, calories));
+      }
+    }
+    else
+    {
+      current_day = new Day(line);
+      days.add(current_day);
     }
   }
 
-  for (int i = 0; i < dateCount; i++) {
+  for (Day day : days)
+  {
+    day.make_tracks();
+  }
+}
 
-    println(dates[i]);
+void make_weeks()
+{
+  int week_count = ceil((float) days.size() / 7);
 
-    int total = 0;
+  for (int w = 0; w < week_count; w++)
+  {
+    Week week = new Week(w + 1);
 
-    for (int j = 0; j < foodCount[i]; j++) {
-      println(foods[i][j] + " - " + calories[i][j] + " calories");
+    for (int d = 0; d < 7; d++)
+    {
+      int index = w * 7 + d;
 
-      total = total + calories[i][j];
+      if (index >= days.size())
+      {
+        break;
+      }
+
+      Day day = days.get(index);
+      day.label_color = week.label_color;
+      week.days.add(day);
     }
 
-    totals[i] = total;
+    weeks.add(week);
+  }
+}
 
-    println("Total: " + total + " calories");
-    println("");
+void show_albums()
+{
+  for (int i = 0; i < weeks.size(); i++)
+  {
+    PVector pos = grid.get_pos(i);
+    weeks.get(i).display(pos.x, pos.y, grid.best_size);
+  }
+}
+
+void show_week()
+{
+  Week week = weeks.get(week_picked);
+  float diameter = record_size();
+
+  back_button();
+
+  for (int i = 0; i < week.days.size(); i++)
+  {
+    Day day = week.days.get(i);
+    PVector pos = record_pos(i);
+
+    day.display(pos.x, pos.y, diameter, false);
+    show_text(day.date, pos.x, pos.y + diameter / 2 + 25, 14, black, CENTER);
+  }
+}
+
+void show_day()
+{
+  Day day = weeks.get(week_picked).days.get(day_picked);
+
+  back_button();
+
+  float diameter = min(width * 0.47f, height * 0.84f);
+  float x = width * 0.28f;
+  float y = height * 0.5f;
+
+  day.display(x, y, diameter, true);
+  show_food_list(day);
+}
+
+float record_size()
+{
+  return min(220, (width - 128 - 6 * 22) / 7.0f);
+}
+
+PVector record_pos(int i)
+{
+  int count = weeks.get(week_picked).days.size();
+  float diameter = record_size();
+  float gap = 22;
+  float total_width = count * diameter + (count - 1) * gap;
+
+  float x = (width - total_width) / 2 + diameter / 2;
+  x += i * (diameter + gap);
+
+  return new PVector(x, height / 2);
+}
+
+void show_food_list(Day day)
+{
+  float x = width * 0.56f;
+  float right = width - 64;
+
+  int rows = day.shown_foods.size() + day.other_foods.size();
+  float row_size = min(42, 490.0f / max(1, rows));
+  float list_height = rows * row_size + 58;
+  float y = (height - list_height) / 2;
+
+  show_text(day.date, x, y + 12, 26, black, LEFT);
+  y += 58;
+
+  for (FoodItem food : day.shown_foods)
+  {
+    show_food(food, x, y, right, row_size, false);
+    y += row_size;
+
+    if (food.is_other)
+    {
+      for (FoodItem other_food : day.other_foods)
+      {
+        show_food(other_food, x, y, right, row_size, true);
+        y += row_size;
+      }
+    }
+  }
+}
+
+void show_food(FoodItem food, float x, float y, float right, float row_size, boolean inside_other)
+{
+  pushStyle();
+  noStroke();
+
+  float square_size = min(10, row_size * 0.35f);
+  float middle = y + row_size / 2;
+  float name_x = x + 23;
+  color text_color = black;
+
+  if (!inside_other)
+  {
+    fill(food.food_color);
+    rect(x, middle - square_size / 2, square_size, square_size);
+  }
+  else
+  {
+    name_x += 18;
+    text_color = #666666;
   }
 
-  background(255);
+  float name_size = min(17, row_size * 0.65f);
+  float number_size = min(16, row_size * 0.60f);
 
-  for (int i = 0; i < dateCount; i++) {
+  textSize(name_size);
 
-    int x = 75 + (i % 5) * 110;
-    int y = 80 + (i / 5) * 110;
+  while (textWidth(food.name) > right - name_x - 100 && name_size > 8)
+  {
+    name_size -= 0.5f;
+    textSize(name_size);
+  }
 
-    float circleSize = map(totals[i], 0, 3000, 37, 63);
-    circleSize = constrain(circleSize, 37, 63);
+  show_text(food.name, name_x, middle, name_size, text_color, LEFT);
+  show_text(calorie_text(food.calories) + " kcal", right, middle, number_size, text_color, RIGHT);
 
-    fill(random(255), random(255), random(255));
-    ellipse(x, y, circleSize, circleSize);
+  popStyle();
+}
 
-    fill(0);
-    textAlign(CENTER);
-    text(dates[i], x, y + 45);
+void mousePressed()
+{
+  if (view > 0 && in_box(35, 24, 65, 48))
+  {
+    go_back();
+    return;
+  }
+
+  if (view == 0)
+  {
+    for (int i = 0; i < weeks.size(); i++)
+    {
+      PVector pos = grid.get_pos(i);
+
+      if (in_box(pos.x, pos.y, grid.best_size, grid.best_size))
+      {
+        week_picked = i;
+        view = 1;
+        return;
+      }
+    }
+  }
+  else if (view == 1)
+  {
+    Week week = weeks.get(week_picked);
+
+    for (int i = 0; i < week.days.size(); i++)
+    {
+      PVector pos = record_pos(i);
+
+      if (dist(mouseX, mouseY, pos.x, pos.y) <= record_size() / 2)
+      {
+        day_picked = i;
+        view = 2;
+        return;
+      }
+    }
+  }
+}
+
+boolean in_box(float x, float y, float w, float h)
+{
+  return mouseX >= x && mouseX < x + w &&
+         mouseY >= y && mouseY < y + h;
+}
+
+void go_back()
+{
+  if (view == 2)
+  {
+    view = 1;
+    day_picked = -1;
+  }
+  else if (view == 1)
+  {
+    view = 0;
+    week_picked = -1;
+    day_picked = -1;
+  }
+}
+
+void keyPressed()
+{
+  if (key == BACKSPACE)
+  {
+    go_back();
+  }
+}
+
+void back_button()
+{
+  pushStyle();
+
+  stroke(black);
+  strokeWeight(2);
+
+  line(48, 48, 74, 48);
+  line(48, 48, 58, 38);
+  line(48, 48, 58, 58);
+
+  popStyle();
+}
+
+void show_text(String words, float x, float y, float font_size, color c, int align)
+{
+  pushStyle();
+
+  fill(c);
+  noStroke();
+  textSize(font_size);
+  textAlign(align, CENTER);
+  text(words, x, y);
+
+  popStyle();
+}
+
+String calorie_text(float calories)
+{
+  if (abs(calories - round(calories)) < 0.005f)
+  {
+    return str(round(calories));
+  }
+
+  String result = nf(calories, 0, 2);
+
+  if (result.endsWith("0"))
+  {
+    result = result.substring(0, result.length() - 1);
+  }
+
+  return result;
+}
+
+class FoodItem
+{
+  String name;
+  float calories;
+  color food_color;
+  boolean is_other = false;
+
+  FoodItem(String name, float calories)
+  {
+    this.name = name;
+    this.calories = calories;
+  }
+}
+
+class Day
+{
+  String date;
+  float food_total = 0;
+  color label_color;
+
+  ArrayList<FoodItem> food_list = new ArrayList<FoodItem>();
+  ArrayList<FoodItem> shown_foods = new ArrayList<FoodItem>();
+  ArrayList<FoodItem> other_foods = new ArrayList<FoodItem>();
+
+  Day(String date)
+  {
+    this.date = date;
+  }
+
+  void make_tracks()
+  {
+    food_total = 0;
+    shown_foods.clear();
+    other_foods.clear();
+
+    for (FoodItem food : food_list)
+    {
+      food_total += food.calories;
+    }
+
+    if (food_total <= 0)
+    {
+      return;
+    }
+
+    int small_foods = 0;
+
+    for (FoodItem food : food_list)
+    {
+      if (food.calories / food_total < SMALL_FOOD)
+      {
+        small_foods++;
+      }
+    }
+
+    if (food_list.size() > 7 || small_foods >= 2)
+    {
+      sort_foods();
+    }
+    else
+    {
+      shown_foods.addAll(food_list);
+    }
+
+    for (int i = 0; i < shown_foods.size(); i++)
+    {
+      FoodItem food = shown_foods.get(i);
+
+      if (food.is_other)
+      {
+        food.food_color = other_color;
+      }
+      else
+      {
+        food.food_color = food_colors[i % food_colors.length];
+      }
+    }
+  }
+
+  void sort_foods()
+  {
+    ArrayList<FoodItem> sorted_foods = new ArrayList<FoodItem>(food_list);
+
+    Collections.sort(sorted_foods, new Comparator<FoodItem>()
+    {
+      public int compare(FoodItem a, FoodItem b)
+      {
+        return Float.compare(b.calories, a.calories);
+      }
+    });
+
+    float target_calories = food_total * TARGET;
+    float current_total = 0;
+    float best_difference = Float.MAX_VALUE;
+    int best_count = 0;
+
+    for (int i = 0; i < sorted_foods.size(); i++)
+    {
+      current_total += sorted_foods.get(i).calories;
+      float difference = abs(target_calories - current_total);
+
+      if (difference < best_difference)
+      {
+        best_difference = difference;
+        best_count = i + 1;
+      }
+    }
+
+    float other_total = 0;
+
+    for (int i = 0; i < sorted_foods.size(); i++)
+    {
+      FoodItem food = sorted_foods.get(i);
+
+      if (i < best_count)
+      {
+        shown_foods.add(food);
+      }
+      else
+      {
+        other_foods.add(food);
+        other_total += food.calories;
+      }
+    }
+
+    if (!other_foods.isEmpty())
+    {
+      FoodItem other = new FoodItem("Other (" + other_foods.size() + " items)", other_total);
+      other.is_other = true;
+      shown_foods.add(other);
+    }
+  }
+
+  void display(float x, float y, float diameter, boolean detailed)
+  {
+    pushStyle();
+
+    float radius = diameter / 2;
+    float outer_radius = radius * 0.854f;
+    float inner_radius = radius * 0.340f;
+    float space = outer_radius - inner_radius;
+    float current_radius = outer_radius;
+
+    noStroke();
+    fill(black);
+    ellipse(x, y, diameter, diameter);
+
+    if (detailed && food_total > 0)
+    {
+      for (FoodItem food : shown_foods)
+      {
+        float proportion = food.calories / food_total;
+        float ring_size = proportion * space;
+        float ring_radius = current_radius - ring_size / 2;
+
+        if (ring_size > 0)
+        {
+          noFill();
+          stroke(food.food_color);
+          strokeWeight(ring_size);
+          ellipse(x, y, ring_radius * 2, ring_radius * 2);
+        }
+
+        current_radius -= ring_size;
+      }
+    }
+
+    noStroke();
+    fill(label_color);
+    ellipse(x, y, inner_radius * 2, inner_radius * 2);
+
+    if (detailed)
+    {
+      show_text(date, x, y - inner_radius * 0.35f, diameter * 0.044f, black, CENTER);
+      show_text(calorie_text(food_total) + " kcal", x, y + inner_radius * 0.48f, diameter * 0.048f, black, CENTER);
+    }
+
+    fill(black);
+    noStroke();
+    ellipse(x, y, diameter * 0.024f, diameter * 0.024f);
+
+    popStyle();
+  }
+}
+
+class Week
+{
+  int number;
+  color label_color;
+
+  ArrayList<Day> days = new ArrayList<Day>();
+
+  Week(int number)
+  {
+    this.number = number;
+    label_color = week_colors[(number - 1) % week_colors.length];
+  }
+
+  void display(float x, float y, float size)
+  {
+    pushStyle();
+
+    noStroke();
+    fill(grey);
+    rect(x, y, size, size);
+
+    float middle_x = x + size / 2;
+    float middle_y = y + size / 2;
+    float diameter = size * 0.843f;
+
+    fill(black);
+    ellipse(middle_x, middle_y, diameter, diameter);
+
+    fill(label_color);
+    ellipse(middle_x, middle_y, diameter * 0.34f, diameter * 0.34f);
+
+    fill(black);
+    ellipse(middle_x, middle_y, diameter * 0.038f, diameter * 0.038f);
+
+    show_text("Week " + number, x, y + size + 14, min(15, size * 0.075f), black, LEFT);
+
+    popStyle();
+  }
+}
+
+class GridLayout
+{
+  int best_columns = 0;
+  int best_rows = 0;
+
+  float best_size = 0;
+  float gap;
+  float y_gap;
+  float start_x;
+  float start_y;
+
+  void find_grid(int count, float x, float y, float w, float h, float spacing)
+  {
+    best_columns = 0;
+    best_rows = 0;
+    best_size = 0;
+    gap = spacing;
+    y_gap = spacing + 18;
+
+    if (count == 0)
+    {
+      return;
+    }
+
+    for (int columns = 1; columns <= count; columns++)
+    {
+      int rows = ceil((float) count / columns);
+
+      float x_size = (w - (columns - 1) * gap) / columns;
+      float y_size = (h - 22 - (rows - 1) * y_gap) / rows;
+      float current_size = min(x_size, y_size);
+
+      if (current_size > best_size)
+      {
+        best_size = current_size;
+        best_columns = columns;
+        best_rows = rows;
+      }
+    }
+
+    if (best_columns == 0)
+    {
+      return;
+    }
+
+    float grid_width = best_columns * best_size + (best_columns - 1) * gap;
+    float grid_height = best_rows * best_size + (best_rows - 1) * y_gap + 22;
+
+    start_x = x + (w - grid_width) / 2;
+    start_y = y + (h - grid_height) / 2;
+  }
+
+  PVector get_pos(int i)
+  {
+    int column = i % best_columns;
+    int row = i / best_columns;
+
+    float x = start_x + column * (best_size + gap);
+    float y = start_y + row * (best_size + y_gap);
+
+    return new PVector(x, y);
   }
 }
